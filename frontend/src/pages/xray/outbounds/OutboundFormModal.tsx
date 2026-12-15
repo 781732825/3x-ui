@@ -9,7 +9,7 @@ import { Wireguard } from '@/utils';
 import { formValuesToWirePayload, rawOutboundToFormValues } from '@/lib/xray/outbound-form-adapter';
 import { parseOutboundLink } from '@/lib/xray/outbound-link-parser';
 import XDriveForm from '@/lib/xray/forms/transport/XDriveForm';
-import { XMUX_FRESH_DEFAULTS } from '@/schemas/protocols/stream/xhttp';
+import { XHttpChunkSizeSchema, XMUX_FRESH_DEFAULTS } from '@/schemas/protocols/stream/xhttp';
 import { OutboundFormBaseSchema, type OutboundFormValues } from '@/schemas/forms/outbound-form';
 import {
   canEnableReality,
@@ -89,6 +89,7 @@ export default function OutboundFormModal({
   const [messageApi, messageContextHolder] = message.useMessage();
   const methods = useForm<OutboundFormValues>({ defaultValues: buildAddModeValues() });
   const [activeKey, setActiveKey] = useState('1');
+  const [formSession, setFormSession] = useState(0);
   const [jsonText, setJsonText] = useState('');
   const [jsonDirty, setJsonDirty] = useState(false);
   const [linkInput, setLinkInput] = useState('');
@@ -127,13 +128,13 @@ export default function OutboundFormModal({
 
   /*
    * Parse a share link (vmess:// / vless:// / trojan:// / ss:// /
-   * hysteria2:// / wireguard://) and replace form state with the result.
+   * hysteria2:// / wireguard:// / masque:// / vpn://) and replace form state with the result.
    * The current tag is preserved when the parsed link doesn't carry one.
    */
-  function importLink() {
+  async function importLink() {
     const link = linkInput.trim();
     if (!link) return;
-    const parsed = parseOutboundLink(link);
+    const parsed = await parseOutboundLink(link);
     if (!parsed) {
       messageApi.error('Wrong Link!');
       return;
@@ -142,6 +143,7 @@ export default function OutboundFormModal({
     if (!parsed.tag && currentTag) parsed.tag = currentTag;
     const next = rawOutboundToFormValues(parsed);
     methods.reset(next);
+    setFormSession((n) => n + 1);
     setJsonText(JSON.stringify(formValuesToWirePayload(next), null, 2));
     setJsonDirty(false);
     setLinkInput('');
@@ -153,6 +155,7 @@ export default function OutboundFormModal({
     if (!open) return;
     const initial = outboundProp ? rawOutboundToFormValues(outboundProp) : buildAddModeValues();
     methods.reset(initial);
+    setFormSession((n) => n + 1);
     setActiveKey('1');
     setJsonText(JSON.stringify(formValuesToWirePayload(initial), null, 2));
     setJsonDirty(false);
@@ -306,6 +309,7 @@ export default function OutboundFormModal({
     }
     const next = rawOutboundToFormValues(parsed);
     methods.reset(next);
+    setFormSession((n) => n + 1);
     setJsonDirty(false);
     return true;
   }
@@ -345,10 +349,20 @@ export default function OutboundFormModal({
       }
       values = rawOutboundToFormValues(parsed);
       methods.reset(values);
+      setFormSession((n) => n + 1);
       setJsonDirty(false);
     } else {
       if (!(await methods.trigger())) return;
       values = methods.getValues();
+    }
+    if (values.streamSettings?.network === 'xhttp') {
+      const result = XHttpChunkSizeSchema.safeParse(
+        values.streamSettings.xhttpSettings?.uplinkChunkSize,
+      );
+      if (!result.success) {
+        messageApi.error(result.error.issues[0].message);
+        return;
+      }
     }
     const tagValue = (values.tag ?? '').trim();
     if (!tagValue) {
@@ -582,7 +596,9 @@ export default function OutboundFormModal({
                         </Form.Item>
                       )}
 
-                      {security === 'tls' && tlsAllowed && <TlsForm />}
+                      {security === 'tls' && tlsAllowed && (
+                        <TlsForm open={open} sessionKey={formSession} />
+                      )}
 
                       {security === 'reality' && realityAllowed && <RealityForm />}
 
@@ -591,6 +607,7 @@ export default function OutboundFormModal({
                         protocol === 'wireguard') && (
                         <SockoptForm
                           outboundTags={dialerProxyTags ?? existingTags}
+                          warnMissingDialerProxy
                           showDomainStrategy={protocol !== 'freedom'}
                         />
                       )}
@@ -625,7 +642,7 @@ export default function OutboundFormModal({
                       <Input.Search
                         aria-label={t('pages.clients.link')}
                         value={linkInput}
-                        placeholder="vmess:// vless:// trojan:// ss:// hysteria2:// wireguard://"
+                        placeholder="vmess:// vless:// trojan:// ss:// hysteria2:// wireguard:// masque://"
                         enterButton="Import"
                         onChange={(e) => setLinkInput(e.target.value)}
                         onSearch={importLink}

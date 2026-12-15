@@ -94,6 +94,21 @@ func TestCheckForwardedPortsConflict_CollidesWithPanelPort(t *testing.T) {
 	}
 }
 
+// With XUI_PORT set the panel listens there, not on the stored webPort, so a
+// forward on that port could never bind.
+func TestCheckForwardedPortsConflict_CollidesWithXUIPort(t *testing.T) {
+	setupConflictDB(t)
+	t.Setenv("XUI_PORT", "8443")
+	svc := &InboundService{}
+	ctx, err := svc.loadPortConflictContext(database.GetDB(), nil)
+	if err != nil {
+		t.Fatalf("loadPortConflictContext: %v", err)
+	}
+	if hit := svc.checkForwardedPortsConflict(ctx, "8443"); !strings.Contains(hit, "panel") {
+		t.Fatalf("expected a collision naming the port XUI_PORT makes the panel listen on, got %q", hit)
+	}
+}
+
 func TestCheckForwardedPortsConflict_CollidesWithEnabledInboundPort(t *testing.T) {
 	setupConflictDB(t)
 	seedInboundConflict(t, "vless-8080", "0.0.0.0", 8080, model.VLESS, `{"network":"tcp"}`, `{}`)
@@ -253,6 +268,7 @@ func TestNormalizeAmneziaWGSettings_CanonicalizesRangeValues(t *testing.T) {
 		Protocol: model.AmneziaWG,
 		Port:     51820,
 		Settings: `{"server":{"privateKey":"x","publicKey":"y","subnetIp":"10.8.1.0","subnetCidr":24,` +
+			`"h1":"100 - 800","h2":"900 ","h3":"   ",` +
 			`"rekeyAfterTime":"110 - 140","rejectAfterTime":"190-250","keepaliveTimeout":"   "},"clients":[]}`,
 	}
 	if err := svc.normalizeAmneziaWGSettings(inbound, nil); err != nil {
@@ -269,6 +285,11 @@ func TestNormalizeAmneziaWGSettings_CanonicalizesRangeValues(t *testing.T) {
 	// as a value the server emitter renders into an invalid blank line.
 	if parsed.Server.KeepaliveTimeout != "" {
 		t.Errorf("keepaliveTimeout = %q, want collapsed to empty", parsed.Server.KeepaliveTimeout)
+	}
+	// The embedded device sends H1-H4 to amneziawg-go, whose UAPI parser refuses "100 ".
+	gotH := [4]string{parsed.Server.H1, parsed.Server.H2, parsed.Server.H3, parsed.Server.H4}
+	if want := [4]string{"100-800", "900", "", ""}; gotH != want {
+		t.Errorf("H1-H4 = %q, want canonical %q", gotH, want)
 	}
 }
 
